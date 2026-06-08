@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
-import { generateV4, generateV7, validate } from '../src/server.js';
+import { generateV4, generateV7, parseGenerateArgs, validate } from '../src/server.js';
 
 test('v4 has version 4 and rfc4122 variant', () => {
   const u = generateV4();
@@ -47,4 +47,34 @@ test('many generated v4s are unique', () => {
   const set = new Set();
   for (let i = 0; i < 100; i++) set.add(generateV4());
   assert.equal(set.size, 100);
+});
+
+test('variant detection: microsoft, future, reserved', () => {
+  assert.equal(validate('00000000-0000-4000-c000-000000000001').variant, 'microsoft');
+  assert.equal(validate('00000000-0000-4000-e000-000000000001').variant, 'future');
+  assert.equal(validate('00000000-0000-4000-0000-000000000001').variant, 'reserved');
+});
+
+test('parseGenerateArgs defaults to v4, count 1', () => {
+  assert.deepEqual(parseGenerateArgs(undefined), { version: 'v4', count: 1 });
+  assert.deepEqual(parseGenerateArgs({}), { version: 'v4', count: 1 });
+});
+
+test('parseGenerateArgs accepts valid version and count', () => {
+  assert.deepEqual(parseGenerateArgs({ version: 'v7', count: 5 }), { version: 'v7', count: 5 });
+});
+
+test('parseGenerateArgs rejects out-of-range count', () => {
+  assert.throws(() => parseGenerateArgs({ count: 0 }), /between 1 and 1000/);
+  assert.throws(() => parseGenerateArgs({ count: 1001 }), /between 1 and 1000/);
+  assert.throws(() => parseGenerateArgs({ count: -1 }), /between 1 and 1000/);
+});
+
+test('parseGenerateArgs rejects non-integer count', () => {
+  assert.throws(() => parseGenerateArgs({ count: 2.5 }), /integer/);
+  assert.throws(() => parseGenerateArgs({ count: 'many' }), /integer/);
+});
+
+test('parseGenerateArgs rejects unknown version', () => {
+  assert.throws(() => parseGenerateArgs({ version: 'v1' }), /v4.*v7/);
 });

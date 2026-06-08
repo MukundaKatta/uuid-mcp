@@ -8,8 +8,9 @@ import {
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_COUNT = 1000;
 
 export function generateV4(): string {
   return randomUUID();
@@ -67,6 +68,36 @@ export function validate(uuid: string): ValidationResult {
   return out;
 }
 
+/**
+ * Validate and normalize `generate` arguments. The MCP SDK does not enforce a
+ * tool's declared inputSchema, so the server must guard its own bounds — an
+ * unchecked `count` would otherwise allow an unbounded array allocation (DoS).
+ */
+export function parseGenerateArgs(args: unknown): { version: 'v4' | 'v7'; count: number } {
+  const a = (args ?? {}) as { version?: unknown; count?: unknown };
+
+  let version: 'v4' | 'v7' = 'v4';
+  if (a.version !== undefined) {
+    if (a.version !== 'v4' && a.version !== 'v7') {
+      throw new Error("version must be 'v4' or 'v7'");
+    }
+    version = a.version;
+  }
+
+  let count = 1;
+  if (a.count !== undefined) {
+    if (typeof a.count !== 'number' || !Number.isInteger(a.count)) {
+      throw new Error('count must be an integer');
+    }
+    if (a.count < 1 || a.count > MAX_COUNT) {
+      throw new Error(`count must be between 1 and ${MAX_COUNT}`);
+    }
+    count = a.count;
+  }
+
+  return { version, count };
+}
+
 const server = new Server({ name: 'uuid', version: VERSION }, { capabilities: { tools: {} } });
 
 const TOOLS = [
@@ -98,16 +129,17 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   const { name, arguments: args } = req.params;
   try {
     if (name === 'generate') {
-      const a = args as unknown as { version?: 'v4' | 'v7'; count?: number };
-      const version = a.version ?? 'v4';
-      const count = a.count ?? 1;
+      const { version, count } = parseGenerateArgs(args);
       const uuids = Array.from({ length: count }, () =>
         version === 'v7' ? generateV7() : generateV4(),
       );
       return jsonResult({ version, uuids });
     }
     if (name === 'validate') {
-      const a = args as unknown as { uuid: string };
+      const a = (args ?? {}) as { uuid?: unknown };
+      if (typeof a.uuid !== 'string') {
+        return errorResult('uuid must be a string');
+      }
       return jsonResult(validate(a.uuid));
     }
     return errorResult('unknown tool: ' + name);
